@@ -420,5 +420,5 @@ renderer.domElement.addEventListener('pointercancel', finishBiomeDrag);
 document.querySelectorAll<HTMLInputElement>('.sidebar input').forEach(input => input.addEventListener('input', scheduleSave));
 document.querySelector('#export-button')!.addEventListener('click', () => downloadWorldConfig(readInputs()));
 document.querySelector('#reset-button')!.addEventListener('click', () => { syncInputs(DEFAULT_WORLD_CONFIG); applyConfig(structuredClone(DEFAULT_WORLD_CONFIG)); selectedBiomeRegionId = null; renderBiomeRegions(); refreshBiomeVisuals(); });
-document.querySelector('#view-home')!.addEventListener('click', () => { camera.position.set(2900, 2300, 3100); controls.target.set(0, 0, 0); controls.update(); });
+document.querySelector('#view-home')!.addEventListener('click', () => { camera.position.set(760, 620, 820); controls.target.set(0, 0, 0); controls.update(); });
 document.querySelector('#toggle-grid')!.addEventListener('click', event => { grid.visible = !grid.visible; (event.currentTarget as HTMLButtonElement).classList.toggle('active', grid.visible); });
