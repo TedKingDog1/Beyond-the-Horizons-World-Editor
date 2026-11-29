@@ -45,15 +45,35 @@ export class SdfTerrainField implements TerrainField {
     const maxZ = Math.min(nz - 1, Math.ceil((brush.center.z + brush.radius - origin.z) / voxelSize));
     const falloff = Math.min(1, Math.max(0, brush.falloff));
     const strength = Math.max(0, brush.strength);
-    const smoothSnapshot = brush.operation === 'smooth' ? samples.slice() : null;
     const index = (x: number, y: number, z: number) => x + nx * (y + ny * z);
+    // Smooth only needs the brush bounds plus one neighboring sample, not a copy
+    // of the entire multi-megabyte terrain field on every pointer movement.
+    const smoothBounds = brush.operation === 'smooth' ? {
+      minX: Math.max(0, minX - 1), maxX: Math.min(nx - 1, maxX + 1),
+      minY: Math.max(0, minY - 1), maxY: Math.min(ny - 1, maxY + 1),
+      minZ: Math.max(0, minZ - 1), maxZ: Math.min(nz - 1, maxZ + 1)
+    } : null;
+    let smoothSnapshot: Float32Array | null = null;
+    let smoothWidth = 0, smoothHeight = 0;
+    if (smoothBounds) {
+      smoothWidth = smoothBounds.maxX - smoothBounds.minX + 1;
+      smoothHeight = smoothBounds.maxY - smoothBounds.minY + 1;
+      const smoothDepth = smoothBounds.maxZ - smoothBounds.minZ + 1;
+      smoothSnapshot = new Float32Array(smoothWidth * smoothHeight * smoothDepth);
+      for (let z = smoothBounds.minZ; z <= smoothBounds.maxZ; z++)
+        for (let y = smoothBounds.minY; y <= smoothBounds.maxY; y++)
+          for (let x = smoothBounds.minX; x <= smoothBounds.maxX; x++)
+            smoothSnapshot[(x - smoothBounds.minX) + smoothWidth * ((y - smoothBounds.minY) + smoothHeight * (z - smoothBounds.minZ))] = samples[index(x, y, z)];
+    }
+    const smoothIndex = (x: number, y: number, z: number) =>
+      (x - smoothBounds!.minX) + smoothWidth * ((y - smoothBounds!.minY) + smoothHeight * (z - smoothBounds!.minZ));
     const smoothAt = (x: number, y: number, z: number): number => {
-      const center = smoothSnapshot![index(x, y, z)];
+      const center = smoothSnapshot![smoothIndex(x, y, z)];
       let sum = center, count = 1;
       for (const [dx, dy, dz] of [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]) {
         const ax = x + dx, ay = y + dy, az = z + dz;
         if (ax >= 0 && ax < nx && ay >= 0 && ay < ny && az >= 0 && az < nz) {
-          sum += smoothSnapshot![index(ax, ay, az)];
+          sum += smoothSnapshot![smoothIndex(ax, ay, az)];
           count++;
         }
       }
