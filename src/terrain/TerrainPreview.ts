@@ -26,11 +26,14 @@ export async function buildTerrainPreview(config: WorldConfig): Promise<TerrainP
     dimensions:{x:width,y:height,z:length}, voxelSize,
     samples:new Float32Array(nx*ny*nz), revision:1
   };
-  for(let z=0;z<nz;z++) for(let y=0;y<ny;y++) for(let x=0;x<nx;x++){
-    const wx=region.origin.x+x*voxelSize, wy=region.origin.y+y*voxelSize, wz=region.origin.z+z*voxelSize;
+  for(let z=0;z<nz;z++) for(let x=0;x<nx;x++){
+    const wx=region.origin.x+x*voxelSize, wz=region.origin.z+z*voxelSize;
     const surface=terrainHeightAt(wx,wz);
-    // Negative is solid; positive is empty. The second term closes the landmass at y=0.
-    region.samples[x+nx*(y+ny*z)]=Math.max(wy-surface,-wy);
+    for(let y=0;y<ny;y++){
+      const wy=region.origin.y+y*voxelSize;
+      // Negative is solid; positive is empty. The second term closes the landmass at y=0.
+      region.samples[x+nx*(y+ny*z)]=Math.max(wy-surface,-wy);
+    }
   }
   const field=new SdfTerrainField();
   const mesh=await new MarchingTetrahedraMesher().build(region,region.revision);
