@@ -32,7 +32,7 @@ export interface TerrainField {
   applyBrush(region: TerrainRegion, brush: TerrainBrush): void;
 }
 
-/** Mesh extraction will use a chunked dual-contouring pipeline. */
+/** Mesh extraction currently uses Marching Tetrahedra; chunk streaming and higher-quality meshing are later milestones. */
 export interface TerrainMesher {
   build(region: TerrainRegion, revision: number): Promise<{
     revision: number;
