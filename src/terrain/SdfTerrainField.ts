@@ -8,9 +8,9 @@ import type { TerrainBrush, TerrainField, TerrainRegion } from './TerrainArchite
 export class SdfTerrainField implements TerrainField {
   sample(region: TerrainRegion, x: number, y: number, z: number): number {
     const { origin, dimensions, voxelSize, samples } = region;
-    const nx = Math.floor(dimensions.x / voxelSize) + 1;
-    const ny = Math.floor(dimensions.y / voxelSize) + 1;
-    const nz = Math.floor(dimensions.z / voxelSize) + 1;
+    const nx = Math.ceil(dimensions.x / voxelSize) + 1;
+    const ny = Math.ceil(dimensions.y / voxelSize) + 1;
+    const nz = Math.ceil(dimensions.z / voxelSize) + 1;
     const gx = Math.min(nx - 1, Math.max(0, (x - origin.x) / voxelSize));
     const gy = Math.min(ny - 1, Math.max(0, (y - origin.y) / voxelSize));
     const gz = Math.min(nz - 1, Math.max(0, (z - origin.z) / voxelSize));
@@ -28,9 +28,9 @@ export class SdfTerrainField implements TerrainField {
 
   applyBrush(region: TerrainRegion, brush: TerrainBrush): void {
     const { samples, origin, dimensions, voxelSize } = region;
-    const nx = Math.floor(dimensions.x / voxelSize) + 1;
-    const ny = Math.floor(dimensions.y / voxelSize) + 1;
-    const nz = Math.floor(dimensions.z / voxelSize) + 1;
+    const nx = Math.ceil(dimensions.x / voxelSize) + 1;
+    const ny = Math.ceil(dimensions.y / voxelSize) + 1;
+    const nz = Math.ceil(dimensions.z / voxelSize) + 1;
     const expected = nx * ny * nz;
     if (samples.length !== expected) {
       throw new Error(`Terrain sample buffer mismatch: expected ${expected}, received ${samples.length}`);
