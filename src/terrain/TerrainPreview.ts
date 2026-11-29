@@ -1,9 +1,10 @@
 import type { WorldConfig } from '../world/WorldConfig';
 import type { TerrainRegion } from './TerrainArchitecture';
 import { MarchingTetrahedraMesher } from './MarchingTetrahedraMesher';
+import { SdfTerrainField } from './SdfTerrainField';
 import type { TerrainMeshData } from './TerrainBuildQueue';
 
-export type TerrainPreviewData = { region: TerrainRegion; mesh: TerrainMeshData };
+export type TerrainPreviewData = { region: TerrainRegion; mesh: TerrainMeshData; field: SdfTerrainField };
 
 export function terrainHeightAt(x: number, z: number): number {
   const mainRange=Math.exp(-Math.pow((x+72)/78,2))*(118+34*Math.sin(z*0.018));
@@ -31,7 +32,8 @@ export async function buildTerrainPreview(config: WorldConfig): Promise<TerrainP
     // Negative is solid; positive is empty. The second term closes the landmass at y=0.
     region.samples[x+nx*(y+ny*z)]=Math.max(wy-surface,-wy);
   }
+  const field=new SdfTerrainField();
   const mesh=await new MarchingTetrahedraMesher().build(region,region.revision);
   if(!mesh.positions.length) throw new Error('The initial SDF produced no surface triangles.');
-  return {region,mesh};
+  return {region,mesh,field};
 }
