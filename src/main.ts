@@ -250,7 +250,8 @@ function readInputs(): WorldConfig {
     name: document.querySelector<HTMLInputElement>('#world-name')!.value.trim() || DEFAULT_WORLD_CONFIG.name,
     dimensions: { width: number('#width', config.dimensions.width), length: number('#length', config.dimensions.length), maxHeight: number('#max-height', config.dimensions.maxHeight) },
     scale: { unitsPerMeter: number('#scale', config.scale.unitsPerMeter) },
-    terrain: { tileSize: number('#tile-size', config.terrain.tileSize), resolution: number('#resolution', config.terrain.resolution), representation: 'sdf', initialPlayableArea: number('#playable-area', config.terrain.initialPlayableArea) }
+    terrain: { tileSize: number('#tile-size', config.terrain.tileSize), resolution: number('#resolution', config.terrain.resolution), representation: 'sdf', initialPlayableArea: number('#playable-area', config.terrain.initialPlayableArea) },
+    biomeRegions: structuredClone(config.biomeRegions)
   };
 }
 function applyConfig(next: WorldConfig) {
