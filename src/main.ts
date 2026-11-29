@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { BIOME_OPTIONS, DEFAULT_WORLD_CONFIG, type BiomeRegion, type WorldConfig } from './world/WorldConfig';
 import { downloadWorldConfig, loadWorldConfig, saveWorldConfig } from './world/WorldStorage';
+import { buildTerrainPreview, terrainHeightAt } from './terrain/TerrainPreview';
 import './style.css';
 
 const config = loadWorldConfig();
@@ -43,7 +44,7 @@ app.innerHTML = `
       <div id="viewport"></div>
       <div class="viewport-hint"><span>DRAG</span> Orbit <span>·</span> <span>RIGHT DRAG</span> Pan <span>·</span> <span>BIOME DRAG</span> Move region <span>·</span> <span>SCROLL</span> Zoom</div>
       <div class="viewport-coordinates" id="world-stats">4.0 km × 4.0 km <span>·</span> 16.0 km²</div>
-      <div class="preview-banner">FOUNDATION PREVIEW <span>Terrain sculpting engine is the next milestone</span></div>
+      <div class="preview-banner" id="terrain-status">BUILDING SDF TERRAIN <span>Generating the initial editable volume…</span></div>
     </section>
     <aside class="sidebar right-sidebar">
       <div class="panel-heading">SCENE <span class="muted">OUTLINER</span></div>
@@ -85,22 +86,28 @@ ground.rotation.x = -Math.PI / 2;
 ground.position.y = -2;
 scene.add(ground);
 
-// A deliberately simple preview silhouette. This is not the editable terrain data;
-// the authoritative terrain representation will be the volumetric SDF system.
-const terrainGeometry = new THREE.PlaneGeometry(2600, 2300, 90, 80);
-terrainGeometry.rotateX(-Math.PI / 2);
-const pos = terrainGeometry.attributes.position as THREE.BufferAttribute;
-function terrainHeightAt(x: number, z: number): number {
-  const ridgeA = Math.exp(-Math.pow((x + 550) / 420, 2)) * (260 + 100 * Math.sin(z * 0.004));
-  const ridgeB = Math.exp(-Math.pow((x - 520) / 520, 2)) * (190 + 80 * Math.sin(z * 0.003 + 1));
-  const valley = 65 * Math.sin(x * 0.002 + z * 0.001) + 35 * Math.cos(z * 0.003);
-  return Math.max(8, ridgeA + ridgeB + valley);
-}
-for (let i = 0; i < pos.count; i++) pos.setY(i, terrainHeightAt(pos.getX(i), pos.getZ(i)));
-terrainGeometry.computeVertexNormals();
-const terrain = new THREE.Mesh(terrainGeometry, new THREE.MeshStandardMaterial({ color: 0x526d5c, roughness: 0.96, flatShading: false, side: THREE.DoubleSide }));
-terrain.position.y = 0;
-scene.add(terrain);
+// The visible terrain is extracted from the authoritative 3D SDF volume.
+const terrainMaterial = new THREE.MeshStandardMaterial({ color: 0x617d67, roughness: 0.96, metalness: 0, side: THREE.DoubleSide });
+let terrain: THREE.Mesh | null = null;
+let terrainSdfRegion: import('./terrain/TerrainArchitecture').TerrainRegion | null = null;
+
+buildTerrainPreview(config).then(({ region, mesh }) => {
+  terrainSdfRegion = region;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(mesh.normals, 3));
+  geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
+  geometry.computeBoundingSphere();
+  terrain = new THREE.Mesh(geometry, terrainMaterial);
+  terrain.name = 'Editable SDF terrain';
+  scene.add(terrain);
+  const status = document.querySelector<HTMLDivElement>('#terrain-status');
+  if (status) status.innerHTML = 'LIVE SDF TERRAIN <span>3D signed-distance volume · Marching Tetrahedra surface</span>';
+}).catch(error => {
+  console.error('SDF terrain generation failed:', error);
+  const status = document.querySelector<HTMLDivElement>('#terrain-status');
+  if (status) status.innerHTML = 'SDF GENERATION ERROR <span>Open the browser console for details</span>';
+});
 
 function resize() {
   const width = Math.max(1, viewport.clientWidth), height = Math.max(1, viewport.clientHeight);
