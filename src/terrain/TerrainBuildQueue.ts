@@ -7,24 +7,22 @@ export type TerrainMeshData = {
   indices: Uint32Array;
 };
 
-/**
- * Keeps asynchronous mesh generation from applying stale results.
- * A worker-backed mesher can be plugged in without changing editor systems.
- */
+/** Rejects stale asynchronous mesh results after newer edits or invalidations. */
 export class TerrainBuildQueue {
-  private requested = new Map<string, number>();
+  private generations = new Map<string, number>();
 
   constructor(private readonly mesher: TerrainMesher) {}
 
   async rebuild(region: TerrainRegion): Promise<TerrainMeshData | null> {
+    const generation = (this.generations.get(region.id) ?? 0) + 1;
+    this.generations.set(region.id, generation);
     const revision = region.revision;
-    this.requested.set(region.id, revision);
     const result = await this.mesher.build(region, revision);
-    if (this.requested.get(region.id) !== revision || result.revision !== revision) return null;
+    if (this.generations.get(region.id) !== generation || result.revision !== revision) return null;
     return result;
   }
 
   invalidate(regionId: string): void {
-    this.requested.set(regionId, (this.requested.get(regionId) ?? 0) + 1);
+    this.generations.set(regionId, (this.generations.get(regionId) ?? 0) + 1);
   }
 }
