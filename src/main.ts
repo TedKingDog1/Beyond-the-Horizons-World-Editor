@@ -104,6 +104,9 @@ let brushStrength = 0.65;
 let strokeActive = false;
 let strokeChanged = false;
 let rebuildTimer = 0;
+let rebuildInProgress = false;
+let rebuildRequested = false;
+const livePreviewIntervalMs = 300;
 const undoStack: Float32Array[] = [];
 const redoStack: Float32Array[] = [];
 const maxUndoSteps = 12;
@@ -121,22 +124,40 @@ function pushUndoSnapshot() {
 }
 function scheduleTerrainRebuild() {
   if (!terrainRegion || !terrainBuildQueue) return;
-  window.clearTimeout(rebuildTimer);
+  // Keep at most one mesh build running. While it works, remember that a newer
+  // terrain revision needs a follow-up build instead of stacking expensive jobs.
+  if (rebuildInProgress) {
+    rebuildRequested = true;
+    return;
+  }
+  if (rebuildTimer) return;
   rebuildTimer = window.setTimeout(async () => {
-    const region = terrainRegion!;
-    const result = await terrainBuildQueue!.rebuild(region);
-    if (!result || !terrainMesh || region !== terrainRegion) return;
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(result.positions, 3));
-    geometry.setAttribute('normal', new THREE.BufferAttribute(result.normals, 3));
-    geometry.setIndex(new THREE.BufferAttribute(result.indices, 1));
-    geometry.computeBoundingSphere();
-    const previous = terrainMesh.geometry;
-    terrainMesh.geometry = geometry;
-    previous.dispose();
-    const status = document.querySelector<HTMLDivElement>('#terrain-status');
-    if (status) status.innerHTML = 'LIVE SDF TERRAIN <span>Revision ' + region.revision + ' · ' + region.voxelSize + 'm samples · ' + Math.floor(result.indices.length / 3).toLocaleString() + ' triangles</span>';
-  }, 90);
+    rebuildTimer = 0;
+    if (!terrainRegion || !terrainBuildQueue) return;
+    rebuildInProgress = true;
+    const region = terrainRegion;
+    const revisionAtStart = region.revision;
+    try {
+      const result = await terrainBuildQueue.rebuild(region);
+      if (result && terrainMesh && region === terrainRegion) {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(result.positions, 3));
+        geometry.setAttribute('normal', new THREE.BufferAttribute(result.normals, 3));
+        geometry.setIndex(new THREE.BufferAttribute(result.indices, 1));
+        geometry.computeBoundingSphere();
+        const previous = terrainMesh.geometry;
+        terrainMesh.geometry = geometry;
+        previous.dispose();
+        const status = document.querySelector<HTMLDivElement>('#terrain-status');
+        if (status) status.innerHTML = 'LIVE SDF TERRAIN <span>Revision ' + revisionAtStart + ' · ' + region.voxelSize + 'm samples · ' + Math.floor(result.indices.length / 3).toLocaleString() + ' triangles</span>';
+      }
+    } finally {
+      rebuildInProgress = false;
+      const needsAnotherBuild = rebuildRequested || (region === terrainRegion && region.revision !== revisionAtStart);
+      rebuildRequested = false;
+      if (needsAnotherBuild) scheduleTerrainRebuild();
+    }
+  }, livePreviewIntervalMs);
 }
 function restoreTerrainSnapshot(from: Float32Array[], to: Float32Array[]) {
   if (!terrainRegion || !from.length) return;
@@ -207,7 +228,9 @@ function applySculptAt(event: PointerEvent) {
     falloff: 0.55
   });
   strokeChanged = true;
-  // Keep the viewport responsive during a stroke; rebuild once when the stroke ends.
+  // Refresh the visible mesh during the drag, throttled so the full SDF mesher
+  // never runs once per pointer event.
+  scheduleTerrainRebuild();
 }
 renderer.domElement.addEventListener('pointerdown', event => {
   if (event.button !== 0 || !terrainMesh || !terrainRegion) return;
@@ -233,7 +256,13 @@ function finishSculptStroke() {
   controls.enabled = true;
   if (!strokeChanged && undoStack.length) undoStack.pop();
   updateUndoButtons();
-  if (strokeChanged) scheduleTerrainRebuild();
+  if (strokeChanged) {
+    // Request one final mesh after the last brush movement.
+    if (rebuildTimer) window.clearTimeout(rebuildTimer);
+    rebuildTimer = 0;
+    rebuildRequested = true;
+    scheduleTerrainRebuild();
+  }
 }
 renderer.domElement.addEventListener('pointerup', finishSculptStroke);
 renderer.domElement.addEventListener('pointercancel', finishSculptStroke);
