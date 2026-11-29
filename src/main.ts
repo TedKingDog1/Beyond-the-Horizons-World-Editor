@@ -1,0 +1,168 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { DEFAULT_WORLD_CONFIG, type WorldConfig } from './world/WorldConfig';
+import { downloadWorldConfig, loadWorldConfig, saveWorldConfig } from './world/WorldStorage';
+import './style.css';
+
+const config = loadWorldConfig();
+const app = document.querySelector<HTMLDivElement>('#app');
+if (!app) throw new Error('Application root #app was not found.');
+
+app.innerHTML = `
+  <header class="topbar">
+    <div class="brand"><div class="brand-mark">A</div><div><div class="brand-name">ARCHITEXTURE</div><div class="brand-subtitle">WORLD EDITOR <span>·</span> BEYOND THE HORIZONS</div></div></div>
+    <div class="top-actions"><span class="save-state" id="save-state">All changes saved</span><button class="button button-quiet" id="reset-button">Reset</button><button class="button button-primary" id="export-button">Export world.json</button></div>
+  </header>
+  <main class="workspace">
+    <aside class="sidebar left-sidebar">
+      <div class="panel-heading"><span>WORLD</span><span class="muted">01</span></div>
+      <label class="field-label" for="world-name">World name</label><input id="world-name" class="text-input" type="text" />
+      <div class="section-heading">DIMENSIONS <span class="info-dot" title="Physical world bounds. Changing these will not stretch terrain.">i</span></div>
+      <p class="helper">Physical size of the editable world.</p>
+      <div class="field-grid">
+        <label>Width <div class="input-unit"><input id="width" type="number" min="128" step="128"/><span>m</span></div></label>
+        <label>Length <div class="input-unit"><input id="length" type="number" min="128" step="128"/><span>m</span></div></label>
+      </div>
+      <label class="field-label" for="max-height">Maximum height</label><div class="input-unit"><input id="max-height" type="number" min="64" step="64"/><span>m</span></div>
+      <div class="section-heading">SCALE</div>
+      <p class="helper">Controls world-unit conversion, independently of world dimensions.</p>
+      <label class="field-label" for="scale">World units per meter</label><input id="scale" class="text-input" type="number" min="0.001" step="0.1"/>
+      <div class="section-heading">TERRAIN</div>
+      <label class="field-label" for="tile-size">Tile size</label><div class="input-unit"><input id="tile-size" type="number" min="16" step="16"/><span>m</span></div>
+      <label class="field-label" for="resolution">Voxel resolution</label><div class="input-unit"><input id="resolution" type="number" min="0.25" step="0.25"/><span>m</span></div>
+      <label class="field-label" for="playable-area">Initial playable area</label><div class="input-unit"><input id="playable-area" type="number" min="128" step="128"/><span>m</span></div>
+      <div class="architecture-note"><div class="note-title"><span class="status-dot"></span> TERRAIN FOUNDATION</div><strong>Volumetric SDF</strong><p>Designed for true 3D terrain: caves, overhangs, cliffs and tunnels.</p></div>
+    </aside>
+    <section class="viewport-panel">
+      <div class="viewport-toolbar"><div><span class="view-indicator"></span> WORLD VIEW <span class="toolbar-divider">/</span> EDITOR PREVIEW</div><div class="view-tools"><button class="tool-button active" id="view-home" title="Reset view">⌂</button><button class="tool-button" id="toggle-grid" title="Toggle grid">▦</button></div></div>
+      <div id="viewport"></div>
+      <div class="viewport-hint"><span>DRAG</span> Orbit <span>·</span> <span>RIGHT DRAG</span> Pan <span>·</span> <span>SCROLL</span> Zoom</div>
+      <div class="viewport-coordinates" id="world-stats">4.0 km × 4.0 km <span>·</span> 16.0 km²</div>
+      <div class="preview-banner">FOUNDATION PREVIEW <span>Terrain sculpting engine is the next milestone</span></div>
+    </section>
+    <aside class="sidebar right-sidebar">
+      <div class="panel-heading">SCENE <span class="muted">OUTLINER</span></div>
+      <div class="scene-item selected"><span class="scene-icon">◇</span><span>World</span><span class="scene-tag">ROOT</span></div>
+      <div class="scene-item indent"><span class="scene-icon terrain-icon">▱</span><span>Terrain volume</span><span class="scene-tag">SDF</span></div>
+      <div class="scene-item indent"><span class="scene-icon water-icon">≈</span><span>Water</span><span class="scene-tag">—</span></div>
+      <div class="scene-item indent"><span class="scene-icon">♧</span><span>Environment</span><span class="scene-tag">—</span></div>
+      <div class="scene-item indent"><span class="scene-icon">⌂</span><span>Structures</span><span class="scene-tag">—</span></div>
+      <div class="right-card"><div class="right-card-title">WORLD SUMMARY</div><div class="summary-row"><span>World area</span><strong id="area-value">16.0 km²</strong></div><div class="summary-row"><span>Tile layout</span><strong id="tile-layout">32 × 32</strong></div><div class="summary-row"><span>World scale</span><strong id="scale-value">1 : 1</strong></div></div>
+      <div class="right-card roadmap"><div class="right-card-title">EDITOR ROADMAP</div><div class="roadmap-step current"><span>01</span><div><strong>World foundation</strong><small>In progress</small></div></div><div class="roadmap-step"><span>02</span><div><strong>Volumetric terrain</strong><small>SDF + mesh extraction</small></div></div><div class="roadmap-step"><span>03</span><div><strong>Sculpting tools</strong><small>Add, subtract, smooth</small></div></div><div class="roadmap-step"><span>04</span><div><strong>World export</strong><small>Chunked world package</small></div></div></div>
+    </aside>
+  </main>
+`;
+
+const viewport = document.querySelector<HTMLDivElement>('#viewport')!;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#111a22');
+scene.fog = new THREE.Fog('#111a22', 1800, 8500);
+const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 20000);
+camera.position.set(2900, 2300, 3100);
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+viewport.appendChild(renderer.domElement);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.target.set(0, 0, 0);
+controls.maxPolarAngle = Math.PI * 0.49;
+
+scene.add(new THREE.HemisphereLight(0xb9d7e8, 0x28332e, 2.0));
+const sun = new THREE.DirectionalLight(0xffe6c2, 2.4);
+sun.position.set(-1800, 3000, 1200);
+scene.add(sun);
+
+const grid = new THREE.GridHelper(4000, 40, 0x55717c, 0x293d48);
+scene.add(grid);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshStandardMaterial({ color: 0x293d38, roughness: 1, metalness: 0 }));
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -2;
+scene.add(ground);
+
+// A deliberately simple preview silhouette. This is not the editable terrain data;
+// the authoritative terrain representation will be the volumetric SDF system.
+const terrainGeometry = new THREE.PlaneGeometry(2600, 2300, 90, 80);
+terrainGeometry.rotateX(-Math.PI / 2);
+const pos = terrainGeometry.attributes.position as THREE.BufferAttribute;
+for (let i = 0; i < pos.count; i++) {
+  const x = pos.getX(i), z = pos.getZ(i);
+  const ridgeA = Math.exp(-Math.pow((x + 550) / 420, 2)) * (260 + 100 * Math.sin(z * 0.004));
+  const ridgeB = Math.exp(-Math.pow((x - 520) / 520, 2)) * (190 + 80 * Math.sin(z * 0.003 + 1));
+  const valley = 65 * Math.sin(x * 0.002 + z * 0.001) + 35 * Math.cos(z * 0.003);
+  pos.setY(i, Math.max(8, ridgeA + ridgeB + valley));
+}
+terrainGeometry.computeVertexNormals();
+const terrain = new THREE.Mesh(terrainGeometry, new THREE.MeshStandardMaterial({ color: 0x526d5c, roughness: 0.96, flatShading: false, side: THREE.DoubleSide }));
+terrain.position.y = 0;
+scene.add(terrain);
+
+function resize() {
+  const width = Math.max(1, viewport.clientWidth), height = Math.max(1, viewport.clientHeight);
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+  renderer.setSize(width, height);
+}
+new ResizeObserver(resize).observe(viewport);
+resize();
+
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate();
+
+function syncInputs(value: WorldConfig) {
+  (document.querySelector<HTMLInputElement>('#world-name')!).value = value.name;
+  (document.querySelector<HTMLInputElement>('#width')!).value = String(value.dimensions.width);
+  (document.querySelector<HTMLInputElement>('#length')!).value = String(value.dimensions.length);
+  (document.querySelector<HTMLInputElement>('#max-height')!).value = String(value.dimensions.maxHeight);
+  (document.querySelector<HTMLInputElement>('#scale')!).value = String(value.scale.unitsPerMeter);
+  (document.querySelector<HTMLInputElement>('#tile-size')!).value = String(value.terrain.tileSize);
+  (document.querySelector<HTMLInputElement>('#resolution')!).value = String(value.terrain.resolution);
+  (document.querySelector<HTMLInputElement>('#playable-area')!).value = String(value.terrain.initialPlayableArea);
+}
+function updateSummary(value: WorldConfig) {
+  const area = value.dimensions.width * value.dimensions.length / 1_000_000;
+  const tilesX = Math.ceil(value.dimensions.width / value.terrain.tileSize);
+  const tilesZ = Math.ceil(value.dimensions.length / value.terrain.tileSize);
+  document.querySelector('#area-value')!.textContent = `${area.toFixed(1)} km²`;
+  document.querySelector('#tile-layout')!.textContent = `${tilesX} × ${tilesZ}`;
+  document.querySelector('#scale-value')!.textContent = `1 : ${value.scale.unitsPerMeter}`;
+  document.querySelector('#world-stats')!.innerHTML = `${(value.dimensions.width / 1000).toFixed(1)} km × ${(value.dimensions.length / 1000).toFixed(1)} km <span>·</span> ${area.toFixed(1)} km²`;
+}
+let saveTimer = 0;
+function readInputs(): WorldConfig {
+  const number = (selector: string, fallback: number) => {
+    const value = Number(document.querySelector<HTMLInputElement>(selector)!.value);
+    return Number.isFinite(value) && value > 0 ? value : fallback;
+  };
+  return {
+    schemaVersion: 1,
+    name: document.querySelector<HTMLInputElement>('#world-name')!.value.trim() || DEFAULT_WORLD_CONFIG.name,
+    dimensions: { width: number('#width', config.dimensions.width), length: number('#length', config.dimensions.length), maxHeight: number('#max-height', config.dimensions.maxHeight) },
+    scale: { unitsPerMeter: number('#scale', config.scale.unitsPerMeter) },
+    terrain: { tileSize: number('#tile-size', config.terrain.tileSize), resolution: number('#resolution', config.terrain.resolution), representation: 'sdf', initialPlayableArea: number('#playable-area', config.terrain.initialPlayableArea) }
+  };
+}
+function applyConfig(next: WorldConfig) {
+  Object.assign(config, next);
+  saveWorldConfig(config);
+  updateSummary(config);
+  document.querySelector('#save-state')!.textContent = 'All changes saved';
+  document.querySelector('#save-state')!.classList.remove('unsaved');
+}
+function scheduleSave() {
+  document.querySelector('#save-state')!.textContent = 'Unsaved changes…';
+  document.querySelector('#save-state')!.classList.add('unsaved');
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => applyConfig(readInputs()), 350);
+}
+syncInputs(config);
+updateSummary(config);
+document.querySelectorAll<HTMLInputElement>('.sidebar input').forEach(input => input.addEventListener('input', scheduleSave));
+document.querySelector('#export-button')!.addEventListener('click', () => downloadWorldConfig(readInputs()));
+document.querySelector('#reset-button')!.addEventListener('click', () => { syncInputs(DEFAULT_WORLD_CONFIG); applyConfig(structuredClone(DEFAULT_WORLD_CONFIG)); });
+document.querySelector('#view-home')!.addEventListener('click', () => { camera.position.set(2900, 2300, 3100); controls.target.set(0, 0, 0); controls.update(); });
+document.querySelector('#toggle-grid')!.addEventListener('click', event => { grid.visible = !grid.visible; (event.currentTarget as HTMLButtonElement).classList.toggle('active', grid.visible); });
