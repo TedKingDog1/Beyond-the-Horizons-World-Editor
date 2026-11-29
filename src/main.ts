@@ -41,7 +41,7 @@ app.innerHTML = `
     <section class="viewport-panel">
       <div class="viewport-toolbar"><div><span class="view-indicator"></span> WORLD VIEW <span class="toolbar-divider">/</span> EDITOR PREVIEW</div><div class="view-tools"><button class="tool-button active" id="view-home" title="Reset view">⌂</button><button class="tool-button" id="toggle-grid" title="Toggle grid">▦</button></div></div>
       <div id="viewport"></div>
-      <div class="viewport-hint"><span>DRAG</span> Orbit <span>·</span> <span>RIGHT DRAG</span> Pan <span>·</span> <span>SCROLL</span> Zoom</div>
+      <div class="viewport-hint"><span>DRAG</span> Orbit <span>·</span> <span>RIGHT DRAG</span> Pan <span>·</span> <span>BIOME DRAG</span> Move region <span>·</span> <span>SCROLL</span> Zoom</div>
       <div class="viewport-coordinates" id="world-stats">4.0 km × 4.0 km <span>·</span> 16.0 km²</div>
       <div class="preview-banner">FOUNDATION PREVIEW <span>Terrain sculpting engine is the next milestone</span></div>
     </section>
