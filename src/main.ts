@@ -88,19 +88,16 @@ scene.add(ground);
 
 // The visible terrain is extracted from the authoritative 3D SDF volume.
 const terrainMaterial = new THREE.MeshStandardMaterial({ color: 0x617d67, roughness: 0.96, metalness: 0, side: THREE.DoubleSide });
-let terrain: THREE.Mesh | null = null;
-let terrainSdfRegion: import('./terrain/TerrainArchitecture').TerrainRegion | null = null;
-
 buildTerrainPreview(config).then(({ region, mesh }) => {
-  terrainSdfRegion = region;
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(mesh.normals, 3));
   geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
   geometry.computeBoundingSphere();
-  terrain = new THREE.Mesh(geometry, terrainMaterial);
-  terrain.name = 'Editable SDF terrain';
-  scene.add(terrain);
+  const terrainMesh = new THREE.Mesh(geometry, terrainMaterial);
+  terrainMesh.name = 'Editable SDF terrain';
+  terrainMesh.userData.sdfRegion = region;
+  scene.add(terrainMesh);
   const status = document.querySelector<HTMLDivElement>('#terrain-status');
   if (status) status.innerHTML = 'LIVE SDF TERRAIN <span>3D signed-distance volume · Marching Tetrahedra surface</span>';
 }).catch(error => {
