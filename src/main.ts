@@ -100,7 +100,7 @@ buildTerrainPreview(config).then(({ region, mesh, field }) => {
   terrainMesh.userData.sdfField = field;
   scene.add(terrainMesh);
   const status = document.querySelector<HTMLDivElement>('#terrain-status');
-  if (status) status.innerHTML = 'LIVE SDF TERRAIN <span>3D signed-distance volume · Marching Tetrahedra surface</span>';
+  if (status) status.innerHTML = 'LIVE SDF TERRAIN <span>' + region.dimensions.x + 'm × ' + region.dimensions.z + 'm starter patch · ' + region.voxelSize + 'm samples · Marching Tetrahedra surface</span>';
 }).catch(error => {
   console.error('SDF terrain generation failed:', error);
   const status = document.querySelector<HTMLDivElement>('#terrain-status');
