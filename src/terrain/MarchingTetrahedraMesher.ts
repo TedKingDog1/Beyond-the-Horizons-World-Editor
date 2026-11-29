@@ -36,6 +36,9 @@ export class MarchingTetrahedraMesher implements TerrainMesher {
     for (let z=0; z<nz-1; z++) {
       for (let y=0; y<ny-1; y++) for (let x=0; x<nx-1; x++) {
         const cube=corners.map((_,corner)=>point(corner,x,y,z));
+        let hasSolid=false, hasEmpty=false;
+        for (const sample of cube) { if (sample.value < 0) hasSolid=true; else hasEmpty=true; }
+        if (!hasSolid || !hasEmpty) continue;
         for (const tetra of tetrahedra) {
           const inside=tetra.filter(c=>cube[c].value<0);
           if (!inside.length || inside.length===4) continue;
