@@ -16,9 +16,9 @@ export function terrainHeightAt(x: number, z: number): number {
 
 /** Seeds the first playable patch as a true 3D SDF, then extracts its surface. */
 export async function buildTerrainPreview(config: WorldConfig): Promise<TerrainPreviewData> {
-  const width=Math.min(384,config.terrain.initialPlayableArea);
+  const width=Math.min(512,config.terrain.initialPlayableArea);
   const length=Math.min(384,config.terrain.initialPlayableArea);
-  const height=Math.min(320,config.dimensions.maxHeight);
+  const height=Math.min(384,config.dimensions.maxHeight);
   const voxelSize=Math.max(4,config.terrain.resolution);
   const nx=Math.ceil(width/voxelSize)+1, ny=Math.ceil(height/voxelSize)+1, nz=Math.ceil(length/voxelSize)+1;
   const region:TerrainRegion={
