@@ -211,7 +211,9 @@ function applySculptAt(event: PointerEvent) {
 }
 renderer.domElement.addEventListener('pointerdown', event => {
   if (event.button !== 0 || !terrainMesh || !terrainRegion) return;
-  // Biome overlays retain their existing drag behavior when the sculpt panel is not active.
+  // Let biome region handles receive clicks before the terrain sculpt tool.
+  updatePointerRay(event);
+  if (raycaster.intersectObjects(biomeHitTargets, false).length) return;
   const hit = getSculptHit(event);
   if (!hit) return;
   pushUndoSnapshot();
