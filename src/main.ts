@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { DEFAULT_WORLD_CONFIG, type WorldConfig } from './world/WorldConfig';
+import { BIOME_OPTIONS, DEFAULT_WORLD_CONFIG, type BiomeRegion, type WorldConfig } from './world/WorldConfig';
 import { downloadWorldConfig, loadWorldConfig, saveWorldConfig } from './world/WorldStorage';
 import './style.css';
 
@@ -32,6 +32,11 @@ app.innerHTML = `
       <label class="field-label" for="resolution">Voxel resolution</label><div class="input-unit"><input id="resolution" type="number" min="0.25" step="0.25"/><span>m</span></div>
       <label class="field-label" for="playable-area">Initial playable area</label><div class="input-unit"><input id="playable-area" type="number" min="128" step="128"/><span>m</span></div>
       <div class="architecture-note"><div class="note-title"><span class="status-dot"></span> TERRAIN FOUNDATION</div><strong>Volumetric SDF</strong><p>Designed for true 3D terrain: caves, overhangs, cliffs and tunnels.</p></div>
+      <div class="section-heading biome-heading">BIOME REGIONS</div>
+      <p class="helper">Assign climate and environment types to specific areas of your world.</p>
+      <button class="button button-primary biome-add" id="add-biome-region">+ Add biome region</button>
+      <div id="biome-region-list" class="biome-region-list"></div>
+      <p class="biome-footnote">Regions use world coordinates. Positive X points east; positive Z points south. Blend distance softens biome borders.</p>
     </aside>
     <section class="viewport-panel">
       <div class="viewport-toolbar"><div><span class="view-indicator"></span> WORLD VIEW <span class="toolbar-divider">/</span> EDITOR PREVIEW</div><div class="view-tools"><button class="tool-button active" id="view-home" title="Reset view">⌂</button><button class="tool-button" id="toggle-grid" title="Toggle grid">▦</button></div></div>
@@ -132,6 +137,108 @@ function updateSummary(value: WorldConfig) {
   document.querySelector('#scale-value')!.textContent = `1 : ${value.scale.unitsPerMeter}`;
   document.querySelector('#world-stats')!.innerHTML = `${(value.dimensions.width / 1000).toFixed(1)} km × ${(value.dimensions.length / 1000).toFixed(1)} km <span>·</span> ${area.toFixed(1)} km²`;
 }
+let selectedBiomeRegionId: string | null = null;
+
+function renderBiomeRegions() {
+  const host = document.querySelector<HTMLDivElement>('#biome-region-list')!;
+  const regions = config.biomeRegions ?? [];
+  if (!regions.length) {
+    host.innerHTML = '<div class="biome-empty">No biome regions yet. Add one to define the environment for an area.</div>';
+    return;
+  }
+  host.innerHTML = regions.map(region => {
+    const selected = region.id === selectedBiomeRegionId;
+    const biomeLabel = BIOME_OPTIONS.find(option => option.value === region.biome)?.label ?? region.biome;
+    return `<div class="biome-region-card ${selected ? 'selected' : ''} ${region.enabled ? '' : 'disabled'}" data-region-card="${region.id}">
+      <button class="biome-region-select" data-select-region="${region.id}">
+        <span class="biome-swatch biome-${region.biome}"></span>
+        <span class="biome-region-title"><strong>${escapeHtml(region.name)}</strong><small>${biomeLabel}</small></span>
+        <span class="biome-region-state">${region.enabled ? 'ON' : 'OFF'}</span>
+      </button>
+      ${selected ? `<div class="biome-editor">
+        <label>Name<input data-region-field="name" value="${escapeHtml(region.name)}" maxlength="48"></label>
+        <label>Biome<select data-region-field="biome">${BIOME_OPTIONS.map(option => `<option value="${option.value}" ${region.biome === option.value ? 'selected' : ''}>${option.label}</option>`).join('')}</select></label>
+        <div class="biome-coordinates">
+          <label>Center X (m)<input type="number" data-region-center="x" value="${(region.bounds.minX + region.bounds.maxX) / 2}"></label>
+          <label>Center Z (m)<input type="number" data-region-center="z" value="${(region.bounds.minZ + region.bounds.maxZ) / 2}"></label>
+          <label>Width (m)<input type="number" min="1" data-region-size="x" value="${region.bounds.maxX - region.bounds.minX}"></label>
+          <label>Length (m)<input type="number" min="1" data-region-size="z" value="${region.bounds.maxZ - region.bounds.minZ}"></label>
+        </div>
+        <label>Border blend distance <span class="unit-inline">m</span><input type="number" min="0" data-region-field="blendDistance" value="${region.blendDistance}"></label>
+        <div class="biome-actions"><button class="button button-quiet" data-toggle-region="${region.id}">${region.enabled ? 'Disable' : 'Enable'}</button><button class="button button-quiet danger-button" data-delete-region="${region.id}">Delete region</button></div>
+      </div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
+}
+
+function persistBiomeEdits() {
+  saveWorldConfig(config);
+  document.querySelector('#save-state')!.textContent = 'All changes saved';
+  document.querySelector('#save-state')!.classList.remove('unsaved');
+  renderBiomeRegions();
+}
+
+document.querySelector('#add-biome-region')!.addEventListener('click', () => {
+  const id = `biome-${Date.now().toString(36)}`;
+  const half = 400;
+  const centerX = 0, centerZ = 0;
+  const region: BiomeRegion = {
+    id, name: `Biome Region ${config.biomeRegions.length + 1}`, biome: 'temperate-forest',
+    bounds: { minX: centerX - half, maxX: centerX + half, minZ: centerZ - half, maxZ: centerZ + half },
+    blendDistance: 100, enabled: true
+  };
+  config.biomeRegions.push(region);
+  selectedBiomeRegionId = id;
+  persistBiomeEdits();
+});
+
+document.querySelector('#biome-region-list')!.addEventListener('click', event => {
+  const target = event.target as HTMLElement;
+  const select = target.closest<HTMLElement>('[data-select-region]');
+  const toggle = target.closest<HTMLElement>('[data-toggle-region]');
+  const remove = target.closest<HTMLElement>('[data-delete-region]');
+  if (select) {
+    selectedBiomeRegionId = select.dataset.selectRegion!;
+    renderBiomeRegions();
+  } else if (toggle) {
+    const region = config.biomeRegions.find(item => item.id === toggle.dataset.toggleRegion);
+    if (region) region.enabled = !region.enabled;
+    persistBiomeEdits();
+  } else if (remove) {
+    config.biomeRegions = config.biomeRegions.filter(item => item.id !== remove.dataset.deleteRegion);
+    if (selectedBiomeRegionId === remove.dataset.deleteRegion) selectedBiomeRegionId = null;
+    persistBiomeEdits();
+  }
+});
+
+document.querySelector('#biome-region-list')!.addEventListener('change', event => {
+  const target = event.target as HTMLInputElement | HTMLSelectElement;
+  const card = target.closest<HTMLElement>('[data-region-card]');
+  const region = config.biomeRegions.find(item => item.id === card?.dataset.regionCard);
+  if (!region) return;
+  if (target.dataset.regionField === 'name') region.name = target.value.trim() || 'Unnamed region';
+  if (target.dataset.regionField === 'biome') region.biome = target.value as BiomeRegion['biome'];
+  if (target.dataset.regionField === 'blendDistance') region.blendDistance = Math.max(0, Number(target.value) || 0);
+  if (target.dataset.regionCenter === 'x' || target.dataset.regionCenter === 'z') {
+    const axis = target.dataset.regionCenter;
+    const center = Number(target.value) || 0;
+    const half = axis === 'x' ? (region.bounds.maxX - region.bounds.minX) / 2 : (region.bounds.maxZ - region.bounds.minZ) / 2;
+    if (axis === 'x') { region.bounds.minX = center - half; region.bounds.maxX = center + half; }
+    else { region.bounds.minZ = center - half; region.bounds.maxZ = center + half; }
+  }
+  if (target.dataset.regionSize === 'x' || target.dataset.regionSize === 'z') {
+    const axis = target.dataset.regionSize;
+    const size = Math.max(1, Number(target.value) || 1);
+    if (axis === 'x') { const center = (region.bounds.minX + region.bounds.maxX) / 2; region.bounds.minX = center - size / 2; region.bounds.maxX = center + size / 2; }
+    else { const center = (region.bounds.minZ + region.bounds.maxZ) / 2; region.bounds.minZ = center - size / 2; region.bounds.maxZ = center + size / 2; }
+  }
+  persistBiomeEdits();
+});
+
 let saveTimer = 0;
 function readInputs(): WorldConfig {
   const number = (selector: string, fallback: number) => {
@@ -161,8 +268,9 @@ function scheduleSave() {
 }
 syncInputs(config);
 updateSummary(config);
+renderBiomeRegions();
 document.querySelectorAll<HTMLInputElement>('.sidebar input').forEach(input => input.addEventListener('input', scheduleSave));
 document.querySelector('#export-button')!.addEventListener('click', () => downloadWorldConfig(readInputs()));
-document.querySelector('#reset-button')!.addEventListener('click', () => { syncInputs(DEFAULT_WORLD_CONFIG); applyConfig(structuredClone(DEFAULT_WORLD_CONFIG)); });
+document.querySelector('#reset-button')!.addEventListener('click', () => { syncInputs(DEFAULT_WORLD_CONFIG); applyConfig(structuredClone(DEFAULT_WORLD_CONFIG)); selectedBiomeRegionId = null; renderBiomeRegions(); });
 document.querySelector('#view-home')!.addEventListener('click', () => { camera.position.set(2900, 2300, 3100); controls.target.set(0, 0, 0); controls.update(); });
 document.querySelector('#toggle-grid')!.addEventListener('click', event => { grid.visible = !grid.visible; (event.currentTarget as HTMLButtonElement).classList.toggle('active', grid.visible); });
