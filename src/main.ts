@@ -90,13 +90,13 @@ scene.add(ground);
 const terrainGeometry = new THREE.PlaneGeometry(2600, 2300, 90, 80);
 terrainGeometry.rotateX(-Math.PI / 2);
 const pos = terrainGeometry.attributes.position as THREE.BufferAttribute;
-for (let i = 0; i < pos.count; i++) {
-  const x = pos.getX(i), z = pos.getZ(i);
+function terrainHeightAt(x: number, z: number): number {
   const ridgeA = Math.exp(-Math.pow((x + 550) / 420, 2)) * (260 + 100 * Math.sin(z * 0.004));
   const ridgeB = Math.exp(-Math.pow((x - 520) / 520, 2)) * (190 + 80 * Math.sin(z * 0.003 + 1));
   const valley = 65 * Math.sin(x * 0.002 + z * 0.001) + 35 * Math.cos(z * 0.003);
-  pos.setY(i, Math.max(8, ridgeA + ridgeB + valley));
+  return Math.max(8, ridgeA + ridgeB + valley);
 }
+for (let i = 0; i < pos.count; i++) pos.setY(i, terrainHeightAt(pos.getX(i), pos.getZ(i)));
 terrainGeometry.computeVertexNormals();
 const terrain = new THREE.Mesh(terrainGeometry, new THREE.MeshStandardMaterial({ color: 0x526d5c, roughness: 0.96, flatShading: false, side: THREE.DoubleSide }));
 terrain.position.y = 0;
@@ -137,7 +137,80 @@ function updateSummary(value: WorldConfig) {
   document.querySelector('#scale-value')!.textContent = `1 : ${value.scale.unitsPerMeter}`;
   document.querySelector('#world-stats')!.innerHTML = `${(value.dimensions.width / 1000).toFixed(1)} km × ${(value.dimensions.length / 1000).toFixed(1)} km <span>·</span> ${area.toFixed(1)} km²`;
 }
+
 let selectedBiomeRegionId: string | null = null;
+const biomeVisualRoot = new THREE.Group();
+biomeVisualRoot.name = 'Biome region overlays';
+scene.add(biomeVisualRoot);
+const biomeHitTargets: THREE.Mesh[] = [];
+const biomeColors: Record<BiomeRegion['biome'], number> = {
+  'temperate-forest': 0x62a77a, grassland: 0xc2b45e, taiga: 0x397d70,
+  alpine: 0x9eb4bd, wetlands: 0x4e9a88, 'rocky-coast': 0x8b969c, snowfield: 0xd7e8ed
+};
+
+function biomeSurface(region: BiomeRegion): THREE.BufferGeometry {
+  const divisions = 20, vertices: number[] = [], indices: number[] = [];
+  const width = region.bounds.maxX - region.bounds.minX, length = region.bounds.maxZ - region.bounds.minZ;
+  for (let z = 0; z <= divisions; z++) for (let x = 0; x <= divisions; x++) {
+    const wx = region.bounds.minX + width * x / divisions;
+    const wz = region.bounds.minZ + length * z / divisions;
+    vertices.push(wx, terrainHeightAt(wx, wz) + 9, wz);
+  }
+  for (let z = 0; z < divisions; z++) for (let x = 0; x < divisions; x++) {
+    const a = z * (divisions + 1) + x, b = a + 1, c = a + divisions + 1, d = c + 1;
+    indices.push(a, c, b, b, c, d);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function biomeBorder(region: BiomeRegion): THREE.BufferGeometry {
+  const points: THREE.Vector3[] = [], steps = 48, b = region.bounds;
+  const add = (x: number, z: number) => points.push(new THREE.Vector3(x, terrainHeightAt(x, z) + 13, z));
+  for (let i = 0; i < steps; i++) add(b.minX + (b.maxX - b.minX) * i / steps, b.minZ);
+  for (let i = 0; i < steps; i++) add(b.maxX, b.minZ + (b.maxZ - b.minZ) * i / steps);
+  for (let i = 0; i < steps; i++) add(b.maxX - (b.maxX - b.minX) * i / steps, b.maxZ);
+  for (let i = 0; i < steps; i++) add(b.minX, b.maxZ - (b.maxZ - b.minZ) * i / steps);
+  return new THREE.BufferGeometry().setFromPoints(points);
+}
+
+function refreshBiomeVisuals() {
+  while (biomeVisualRoot.children.length) {
+    const group = biomeVisualRoot.children[0] as THREE.Group;
+    biomeVisualRoot.remove(group);
+    group.traverse(object => {
+      const item = object as THREE.Mesh | THREE.Line;
+      item.geometry?.dispose();
+      const material = item.material;
+      if (Array.isArray(material)) material.forEach(value => value.dispose());
+      else material?.dispose();
+    });
+  }
+  biomeHitTargets.length = 0;
+  for (const region of config.biomeRegions ?? []) {
+    if (!region.enabled) continue;
+    const selected = region.id === selectedBiomeRegionId, color = biomeColors[region.biome];
+    const group = new THREE.Group();
+    group.name = region.name;
+    const surface = new THREE.Mesh(biomeSurface(region), new THREE.MeshBasicMaterial({
+      color, transparent: true, opacity: selected ? 0.4 : 0.22, side: THREE.DoubleSide, depthWrite: false
+    }));
+    surface.userData.regionId = region.id;
+    surface.renderOrder = 3;
+    group.add(surface);
+    biomeHitTargets.push(surface);
+    const border = new THREE.Line(biomeBorder(region), new THREE.LineBasicMaterial({
+      color: selected ? 0xffd49a : color, transparent: true, opacity: selected ? 1 : 0.9
+    }));
+    border.renderOrder = 4;
+    group.add(border);
+    biomeVisualRoot.add(group);
+  }
+}
+
 
 function renderBiomeRegions() {
   const host = document.querySelector<HTMLDivElement>('#biome-region-list')!;
@@ -180,6 +253,7 @@ function persistBiomeEdits() {
   document.querySelector('#save-state')!.textContent = 'All changes saved';
   document.querySelector('#save-state')!.classList.remove('unsaved');
   renderBiomeRegions();
+  refreshBiomeVisuals();
 }
 
 document.querySelector('#add-biome-region')!.addEventListener('click', () => {
@@ -204,6 +278,7 @@ document.querySelector('#biome-region-list')!.addEventListener('click', event =>
   if (select) {
     selectedBiomeRegionId = select.dataset.selectRegion!;
     renderBiomeRegions();
+    refreshBiomeVisuals();
   } else if (toggle) {
     const region = config.biomeRegions.find(item => item.id === toggle.dataset.toggleRegion);
     if (region) region.enabled = !region.enabled;
@@ -237,6 +312,7 @@ document.querySelector('#biome-region-list')!.addEventListener('change', event =
     else { const center = (region.bounds.minZ + region.bounds.maxZ) / 2; region.bounds.minZ = center - size / 2; region.bounds.maxZ = center + size / 2; }
   }
   persistBiomeEdits();
+  refreshBiomeVisuals();
 });
 
 let saveTimer = 0;
@@ -270,8 +346,74 @@ function scheduleSave() {
 syncInputs(config);
 updateSummary(config);
 renderBiomeRegions();
+
+refreshBiomeVisuals();
+const pointer = new THREE.Vector2();
+const raycaster = new THREE.Raycaster();
+const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const dragPoint = new THREE.Vector3();
+let activeBiomeDrag: { id: string; startX: number; startZ: number; centerX: number; centerZ: number } | null = null;
+
+function updatePointerRay(event: PointerEvent) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+}
+
+renderer.domElement.addEventListener('pointerdown', event => {
+  if (event.button !== 0) return;
+  updatePointerRay(event);
+  const hit = raycaster.intersectObjects(biomeHitTargets, false)[0];
+  if (!hit) return;
+  const id = hit.object.userData.regionId as string;
+  const region = config.biomeRegions.find(item => item.id === id);
+  if (!region) return;
+  selectedBiomeRegionId = id;
+  const centerX = (region.bounds.minX + region.bounds.maxX) / 2;
+  const centerZ = (region.bounds.minZ + region.bounds.maxZ) / 2;
+  if (raycaster.ray.intersectPlane(dragPlane, dragPoint)) {
+    activeBiomeDrag = { id, startX: dragPoint.x, startZ: dragPoint.z, centerX, centerZ };
+    controls.enabled = false;
+    renderer.domElement.setPointerCapture(event.pointerId);
+    renderer.domElement.style.cursor = 'grabbing';
+  }
+  renderBiomeRegions();
+  refreshBiomeVisuals();
+});
+
+renderer.domElement.addEventListener('pointermove', event => {
+  updatePointerRay(event);
+  if (!activeBiomeDrag) {
+    renderer.domElement.style.cursor = raycaster.intersectObjects(biomeHitTargets, false).length ? 'grab' : 'default';
+    return;
+  }
+  if (!raycaster.ray.intersectPlane(dragPlane, dragPoint)) return;
+  const region = config.biomeRegions.find(item => item.id === activeBiomeDrag!.id);
+  if (!region) return;
+  const dx = dragPoint.x - activeBiomeDrag.startX, dz = dragPoint.z - activeBiomeDrag.startZ;
+  const halfX = (region.bounds.maxX - region.bounds.minX) / 2, halfZ = (region.bounds.maxZ - region.bounds.minZ) / 2;
+  const cx = activeBiomeDrag.centerX + dx, cz = activeBiomeDrag.centerZ + dz;
+  region.bounds.minX = cx - halfX; region.bounds.maxX = cx + halfX;
+  region.bounds.minZ = cz - halfZ; region.bounds.maxZ = cz + halfZ;
+  refreshBiomeVisuals();
+});
+
+function finishBiomeDrag() {
+  if (!activeBiomeDrag) return;
+  activeBiomeDrag = null;
+  controls.enabled = true;
+  renderer.domElement.style.cursor = 'grab';
+  saveWorldConfig(config);
+  document.querySelector('#save-state')!.textContent = 'All changes saved';
+  document.querySelector('#save-state')!.classList.remove('unsaved');
+  renderBiomeRegions();
+  refreshBiomeVisuals();
+}
+renderer.domElement.addEventListener('pointerup', finishBiomeDrag);
+renderer.domElement.addEventListener('pointercancel', finishBiomeDrag);
+
 document.querySelectorAll<HTMLInputElement>('.sidebar input').forEach(input => input.addEventListener('input', scheduleSave));
 document.querySelector('#export-button')!.addEventListener('click', () => downloadWorldConfig(readInputs()));
-document.querySelector('#reset-button')!.addEventListener('click', () => { syncInputs(DEFAULT_WORLD_CONFIG); applyConfig(structuredClone(DEFAULT_WORLD_CONFIG)); selectedBiomeRegionId = null; renderBiomeRegions(); });
+document.querySelector('#reset-button')!.addEventListener('click', () => { syncInputs(DEFAULT_WORLD_CONFIG); applyConfig(structuredClone(DEFAULT_WORLD_CONFIG)); selectedBiomeRegionId = null; renderBiomeRegions(); refreshBiomeVisuals(); });
 document.querySelector('#view-home')!.addEventListener('click', () => { camera.position.set(2900, 2300, 3100); controls.target.set(0, 0, 0); controls.update(); });
 document.querySelector('#toggle-grid')!.addEventListener('click', event => { grid.visible = !grid.visible; (event.currentTarget as HTMLButtonElement).classList.toggle('active', grid.visible); });
