@@ -258,10 +258,13 @@ function finishSculptStroke() {
   updateUndoButtons();
   if (strokeChanged) {
     // Request one final mesh after the last brush movement.
-    if (rebuildTimer) window.clearTimeout(rebuildTimer);
-    rebuildTimer = 0;
-    rebuildRequested = true;
-    scheduleTerrainRebuild();
+    if (rebuildInProgress) {
+      rebuildRequested = true;
+    } else {
+      if (rebuildTimer) window.clearTimeout(rebuildTimer);
+      rebuildTimer = 0;
+      scheduleTerrainRebuild();
+    }
   }
 }
 renderer.domElement.addEventListener('pointerup', finishSculptStroke);
