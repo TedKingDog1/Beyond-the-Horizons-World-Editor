@@ -2,7 +2,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { BIOME_OPTIONS, DEFAULT_WORLD_CONFIG, type BiomeRegion, type WorldConfig } from './world/WorldConfig';
 import { downloadWorldConfig, loadWorldConfig, saveWorldConfig } from './world/WorldStorage';
-import { buildTerrainPreview, terrainHeightAt } from './terrain/TerrainPreview';
+import { buildTerrainPreview } from './terrain/TerrainPreview';
+import { SdfTerrainField } from './terrain/SdfTerrainField';
+import { MarchingTetrahedraMesher } from './terrain/MarchingTetrahedraMesher';
+import { TerrainBuildQueue } from './terrain/TerrainBuildQueue';
+import type { TerrainRegion, TerrainBrushOperation } from './terrain/TerrainArchitecture';
 import './style.css';
 
 const config = loadWorldConfig();
@@ -40,9 +44,10 @@ app.innerHTML = `
       <p class="biome-footnote">Regions use world coordinates. Positive X points east; positive Z points south. Blend distance softens biome borders.</p>
     </aside>
     <section class="viewport-panel">
-      <div class="viewport-toolbar"><div><span class="view-indicator"></span> WORLD VIEW <span class="toolbar-divider">/</span> EDITOR PREVIEW</div><div class="view-tools"><button class="tool-button active" id="view-home" title="Reset view">⌂</button><button class="tool-button" id="toggle-grid" title="Toggle grid">▦</button></div></div>
+      <div class="viewport-toolbar"><div><span class="view-indicator"></span> WORLD VIEW <span class="toolbar-divider">/</span> TERRAIN SCULPT</div><div class="view-tools"><button class="tool-button active" id="view-home" title="Reset view">⌂</button><button class="tool-button" id="toggle-grid" title="Toggle grid">▦</button></div></div>
       <div id="viewport"></div>
-      <div class="viewport-hint"><span>DRAG</span> Orbit <span>·</span> <span>RIGHT DRAG</span> Pan <span>·</span> <span>BIOME DRAG</span> Move region <span>·</span> <span>SCROLL</span> Zoom</div>
+      <div class="sculpt-panel" id="sculpt-panel"><div class="sculpt-panel-title">TERRAIN SCULPTING</div><div class="sculpt-tools"><button class="sculpt-tool active" data-sculpt-tool="add">＋ Build</button><button class="sculpt-tool" data-sculpt-tool="subtract">− Remove</button><button class="sculpt-tool" data-sculpt-tool="smooth">≈ Smooth</button></div><label class="sculpt-slider">Brush radius <strong id="brush-radius-value">32 m</strong><input id="brush-radius" type="range" min="8" max="100" step="4" value="32"></label><label class="sculpt-slider">Strength <strong id="brush-strength-value">65%</strong><input id="brush-strength" type="range" min="10" max="100" step="5" value="65"></label><div class="sculpt-actions"><button class="tool-button" id="terrain-undo" title="Undo terrain stroke">↶ Undo</button><button class="tool-button" id="terrain-redo" title="Redo terrain stroke">↷ Redo</button></div><div class="sculpt-help">Click and drag on the terrain to sculpt. Orbit with the right mouse button.</div></div>
+      <div class="viewport-hint"><span>LEFT DRAG</span> Sculpt <span>·</span> <span>RIGHT DRAG</span> Pan <span>·</span> <span>SCROLL</span> Zoom</div>
       <div class="viewport-coordinates" id="world-stats">4.0 km × 4.0 km <span>·</span> 16.0 km²</div>
       <div class="preview-banner" id="terrain-status">BUILDING SDF TERRAIN <span>Generating the initial editable volume…</span></div>
     </section>
@@ -88,24 +93,149 @@ scene.add(ground);
 
 // The visible terrain is extracted from the authoritative 3D SDF volume.
 const terrainMaterial = new THREE.MeshStandardMaterial({ color: 0x617d67, roughness: 0.96, metalness: 0, side: THREE.DoubleSide });
+let terrainMesh: THREE.Mesh | null = null;
+let terrainRegion: TerrainRegion | null = null;
+let terrainField: SdfTerrainField | null = null;
+const terrainMesher = new MarchingTetrahedraMesher();
+let terrainBuildQueue: TerrainBuildQueue | null = null;
+let sculptTool: TerrainBrushOperation = 'add';
+let brushRadius = 32;
+let brushStrength = 0.65;
+let strokeActive = false;
+let strokeChanged = false;
+let rebuildTimer = 0;
+const undoStack: Float32Array[] = [];
+const redoStack: Float32Array[] = [];
+const maxUndoSteps = 12;
+
+function updateUndoButtons() {
+  (document.querySelector<HTMLButtonElement>('#terrain-undo')!).disabled = undoStack.length === 0;
+  (document.querySelector<HTMLButtonElement>('#terrain-redo')!).disabled = redoStack.length === 0;
+}
+function pushUndoSnapshot() {
+  if (!terrainRegion) return;
+  undoStack.push(terrainRegion.samples.slice());
+  if (undoStack.length > maxUndoSteps) undoStack.shift();
+  redoStack.length = 0;
+  updateUndoButtons();
+}
+function scheduleTerrainRebuild() {
+  if (!terrainRegion || !terrainBuildQueue) return;
+  window.clearTimeout(rebuildTimer);
+  rebuildTimer = window.setTimeout(async () => {
+    const region = terrainRegion!;
+    const result = await terrainBuildQueue!.rebuild(region);
+    if (!result || !terrainMesh || region !== terrainRegion) return;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(result.positions, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(result.normals, 3));
+    geometry.setIndex(new THREE.BufferAttribute(result.indices, 1));
+    geometry.computeBoundingSphere();
+    const previous = terrainMesh.geometry;
+    terrainMesh.geometry = geometry;
+    previous.dispose();
+    const status = document.querySelector<HTMLDivElement>('#terrain-status');
+    if (status) status.innerHTML = 'LIVE SDF TERRAIN <span>Revision ' + region.revision + ' · ' + region.voxelSize + 'm samples · ' + Math.floor(result.indices.length / 3).toLocaleString() + ' triangles</span>';
+  }, 90);
+}
+function restoreTerrainSnapshot(from: Float32Array[], to: Float32Array[]) {
+  if (!terrainRegion || !from.length) return;
+  to.push(terrainRegion.samples.slice());
+  terrainRegion.samples.set(from.pop()!);
+  terrainRegion.revision++;
+  scheduleTerrainRebuild();
+  updateUndoButtons();
+}
+document.querySelector('#terrain-undo')!.addEventListener('click', () => restoreTerrainSnapshot(undoStack, redoStack));
+document.querySelector('#terrain-redo')!.addEventListener('click', () => restoreTerrainSnapshot(redoStack, undoStack));
+document.querySelectorAll<HTMLButtonElement>('[data-sculpt-tool]').forEach(button => button.addEventListener('click', () => {
+  sculptTool = button.dataset.sculptTool as TerrainBrushOperation;
+  document.querySelectorAll('[data-sculpt-tool]').forEach(item => item.classList.toggle('active', item === button));
+}));
+document.querySelector<HTMLInputElement>('#brush-radius')!.addEventListener('input', event => {
+  brushRadius = Number((event.currentTarget as HTMLInputElement).value);
+  document.querySelector('#brush-radius-value')!.textContent = brushRadius + ' m';
+});
+document.querySelector<HTMLInputElement>('#brush-strength')!.addEventListener('input', event => {
+  brushStrength = Number((event.currentTarget as HTMLInputElement).value) / 100;
+  document.querySelector('#brush-strength-value')!.textContent = Math.round(brushStrength * 100) + '%';
+});
+
 buildTerrainPreview(config).then(({ region, mesh, field }) => {
+  terrainRegion = region;
+  terrainField = field;
+  terrainBuildQueue = new TerrainBuildQueue(terrainMesher);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(mesh.normals, 3));
   geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
   geometry.computeBoundingSphere();
-  const terrainMesh = new THREE.Mesh(geometry, terrainMaterial);
+  terrainMesh = new THREE.Mesh(geometry, terrainMaterial);
   terrainMesh.name = 'Editable SDF terrain';
   terrainMesh.userData.sdfRegion = region;
   terrainMesh.userData.sdfField = field;
   scene.add(terrainMesh);
   const status = document.querySelector<HTMLDivElement>('#terrain-status');
-  if (status) status.innerHTML = 'LIVE SDF TERRAIN <span>' + region.dimensions.x + 'm × ' + region.dimensions.z + 'm starter patch · ' + region.voxelSize + 'm samples · Marching Tetrahedra surface</span>';
+  if (status) status.innerHTML = 'LIVE SDF TERRAIN <span>' + region.dimensions.x + 'm × ' + region.dimensions.z + 'm starter patch · ' + region.voxelSize + 'm samples</span>';
+  updateUndoButtons();
 }).catch(error => {
   console.error('SDF terrain generation failed:', error);
   const status = document.querySelector<HTMLDivElement>('#terrain-status');
   if (status) status.innerHTML = 'SDF GENERATION ERROR <span>Open the browser console for details</span>';
 });
+
+const sculptRaycaster = new THREE.Raycaster();
+const sculptPointer = new THREE.Vector2();
+const sculptHit = new THREE.Vector3();
+function getSculptHit(event: PointerEvent): THREE.Intersection | null {
+  if (!terrainMesh) return null;
+  const rect = renderer.domElement.getBoundingClientRect();
+  sculptPointer.set((event.clientX - rect.left) / rect.width * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+  sculptRaycaster.setFromCamera(sculptPointer, camera);
+  return sculptRaycaster.intersectObject(terrainMesh, false)[0] ?? null;
+}
+function applySculptAt(event: PointerEvent) {
+  if (!terrainRegion || !terrainField) return;
+  const hit = getSculptHit(event);
+  if (!hit) return;
+  sculptHit.copy(hit.point);
+  terrainField.applyBrush(terrainRegion, {
+    operation: sculptTool,
+    center: { x: sculptHit.x, y: sculptHit.y, z: sculptHit.z },
+    radius: brushRadius,
+    strength: brushStrength,
+    falloff: 0.55
+  });
+  strokeChanged = true;
+  scheduleTerrainRebuild();
+}
+renderer.domElement.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || !terrainMesh || !terrainRegion) return;
+  // Biome overlays retain their existing drag behavior when the sculpt panel is not active.
+  const hit = getSculptHit(event);
+  if (!hit) return;
+  pushUndoSnapshot();
+  strokeActive = true;
+  strokeChanged = false;
+  controls.enabled = false;
+  renderer.domElement.setPointerCapture(event.pointerId);
+  applySculptAt(event);
+});
+renderer.domElement.addEventListener('pointermove', event => {
+  if (!strokeActive || event.buttons !== 1) return;
+  applySculptAt(event);
+});
+function finishSculptStroke() {
+  if (!strokeActive) return;
+  strokeActive = false;
+  controls.enabled = true;
+  if (!strokeChanged && undoStack.length) undoStack.pop();
+  updateUndoButtons();
+  if (strokeChanged) scheduleTerrainRebuild();
+}
+renderer.domElement.addEventListener('pointerup', finishSculptStroke);
+renderer.domElement.addEventListener('pointercancel', finishSculptStroke);
+
 
 function resize() {
   const width = Math.max(1, viewport.clientWidth), height = Math.max(1, viewport.clientHeight);
