@@ -2,9 +2,8 @@
  * Terrain architecture contract.
  *
  * Terrain is authored as a 3D signed-distance field (SDF), not a heightmap.
- * This is what will allow caves, arches, overhangs, ledges and tunnels.
- * The editor viewport will display extracted triangle meshes; the SDF remains
- * the authoritative editable representation.
+ * This is what allows caves, arches, overhangs, ledges and tunnels.
+ * The SDF remains authoritative; viewport meshes are derived data.
  */
 export type TerrainSample = number;
 
@@ -27,13 +26,13 @@ export type TerrainBrush = {
   falloff: number;
 };
 
-/** Positive samples are outside solid terrain; negative samples are inside. */
+/** Negative samples are solid; positive samples are empty. */
 export interface TerrainField {
-  sample(x: number, y: number, z: number): TerrainSample;
+  sample(region: TerrainRegion, x: number, y: number, z: number): TerrainSample;
   applyBrush(region: TerrainRegion, brush: TerrainBrush): void;
 }
 
-/** Mesh extraction will be implemented with a chunked dual-contouring pipeline. */
+/** Mesh extraction will use a chunked dual-contouring pipeline. */
 export interface TerrainMesher {
   build(region: TerrainRegion, revision: number): Promise<{
     revision: number;
