@@ -207,7 +207,7 @@ function applySculptAt(event: PointerEvent) {
     falloff: 0.55
   });
   strokeChanged = true;
-  scheduleTerrainRebuild();
+  // Keep the viewport responsive during a stroke; rebuild once when the stroke ends.
 }
 renderer.domElement.addEventListener('pointerdown', event => {
   if (event.button !== 0 || !terrainMesh || !terrainRegion) return;
