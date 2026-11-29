@@ -7,7 +7,10 @@ export function loadWorldConfig(): WorldConfig {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed: unknown = JSON.parse(raw);
-      if (validateWorldConfig(parsed)) return parsed;
+      if (validateWorldConfig(parsed)) {
+        parsed.biomeRegions ??= [];
+        return parsed;
+      }
     }
   } catch (error) {
     console.warn('Could not load saved world settings:', error);
