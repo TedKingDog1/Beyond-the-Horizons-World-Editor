@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { BIOME_OPTIONS, DEFAULT_WORLD_CONFIG, type BiomeRegion, type WorldConfig } from './world/WorldConfig';
 import { downloadWorldConfig, loadWorldConfig, saveWorldConfig } from './world/WorldStorage';
-import { buildTerrainPreview } from './terrain/TerrainPreview';
+import { buildTerrainPreview, terrainHeightAt } from './terrain/TerrainPreview';
 import { SdfTerrainField } from './terrain/SdfTerrainField';
 import { MarchingTetrahedraMesher } from './terrain/MarchingTetrahedraMesher';
 import { TerrainBuildQueue } from './terrain/TerrainBuildQueue';
